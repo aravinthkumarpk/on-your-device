@@ -17,6 +17,8 @@ export interface LocalModel {
     /** Smallest Mac memory it is suggested for. */
     minRamGB: number;
     note: string;
+    /** Which local server runs it. Missing means Ollama. */
+    engine?: 'ollama' | 'splash' | 'lmstudio';
 }
 
 /** One pick per Mac memory size, from the agreed model-per-device table. */

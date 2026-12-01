@@ -17,6 +17,7 @@ import {
     type LocalModel,
     type OllamaState,
 } from '@root/lib/ollama';
+import { FastEngineSection } from '@root/components/FastEngineSection';
 import { formatBytes } from '@root/lib/download';
 import { cn } from '@root/lib/utils';
 
@@ -130,7 +131,7 @@ export function LocalEnginePanel({
 
     return (
         <Dialog open={open} onOpenChange={onOpenChange}>
-            <DialogContent className="max-w-md">
+            <DialogContent className="max-h-[90dvh] max-w-md overflow-y-auto">
                 <DialogHeader>
                     <DialogTitle>Use a bigger model with Ollama</DialogTitle>
                     <DialogDescription>
@@ -260,6 +261,8 @@ export function LocalEnginePanel({
                 <p className="text-xs text-muted-foreground">
                     Picks: {LOCAL_MODELS.map((m) => `${m.minRamGB === 48 ? '48+' : m.minRamGB} GB ${m.label}`).join(', ')}.
                 </p>
+
+                {!safari && <FastEngineSection onConnect={onConnect} />}
             </DialogContent>
         </Dialog>
     );

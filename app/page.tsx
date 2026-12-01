@@ -67,6 +67,7 @@ export default function Page() {
   }, [stop, setMessages]);
 
   const modelLabel = engine.local?.label ?? engine.pick?.model.label;
+  const isFast = !!engine.local?.engine && engine.local.engine !== 'ollama';
   const logMeta = {
     model: engine.pick ? `${engine.pick.model.id} (${engine.pick.dtype})` : undefined,
     browser: typeof navigator === 'undefined' ? undefined : navigator.userAgent,
@@ -104,9 +105,9 @@ export default function Page() {
               {modelLabel && engine.phase !== 'welcome' && (
                 <span className="flex items-center gap-1 rounded-full border border-border/60 px-3 py-1 text-sm text-muted-foreground" data-testid="model-chip">
                   {modelLabel}
-                  {engine.local ? ' (Ollama)' : engine.phase === 'loading' ? ' (loading)' : ''}
+                  {engine.local ? (isFast ? '' : ' (Ollama)') : engine.phase === 'loading' ? ' (loading)' : ''}
                   {engine.local && (
-                    <button type="button" onClick={() => engine.connectLocal(null)} aria-label="Stop using Ollama" className="-mr-1 rounded-full p-0.5 hover:text-foreground">
+                    <button type="button" onClick={() => engine.connectLocal(null)} aria-label={isFast ? 'Stop using the fast engine' : 'Stop using Ollama'} className="-mr-1 rounded-full p-0.5 hover:text-foreground">
                       <X className="size-3.5" />
                     </button>
                   )}
