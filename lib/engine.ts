@@ -109,7 +109,10 @@ export function toDisplayTurns(messages: UIMessage[]): DisplayTurn[] {
         const [turn] = toChatTurns([m], 1);
         if (!turn && tools.length === 0) continue;
         const engine = (m.metadata as { engine?: string } | undefined)?.engine;
-        const badge = engine === 'chrome' ? "Answered by Chrome's built-in model" : engine === 'ollama' ? 'Answered by Ollama on this computer' : undefined;
+        const badge = engine === 'chrome' ? "Answered by Chrome's built-in model" : engine === 'ollama' ? 'Answered by Ollama on this computer'
+            : engine === 'splash' ? 'Answered by Splash on this computer'
+            : engine === 'lmstudio' ? 'Answered by LM Studio on this computer'
+            : undefined;
         const base: DisplayTurn = turn ?? { role: m.role, content: '' };
         turns.push({ ...base, ...(badge ? { badge } : {}), ...(tools.length ? { tools } : {}) });
     }

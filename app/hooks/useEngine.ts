@@ -13,6 +13,7 @@ import {
     type Pick,
 } from '@root/lib/models';
 import { formatEta, summarize, type DownloadSummary, type FileProgress } from '@root/lib/download';
+import { FAST_ENGINES, decodeSaved, encodeSaved, fastEngineModel, listServerModels, openaiStreamer, probeServer } from '@root/lib/fast-engine';
 import { appendLog, type LogEntry, type LogKind } from '@root/lib/download-log';
 import { WorkerChatTransport } from '@root/lib/worker-transport';
 import {
@@ -182,6 +183,18 @@ export function useEngine(getChats: () => ChatTurn[] = () => []) {
         } catch {
             savedLocal = null;
         }
+        const savedFast = savedLocal ? decodeSaved(savedLocal) : null;
+        if (savedFast) {
+            const { base } = FAST_ENGINES[savedFast.engine];
+            probeServer(base).then(async (state) => {
+                if (cancelled) return;
+                if (state === 'ready' && (await listServerModels(base).catch((): string[] => [])).includes(savedFast.modelId)) {
+                    setLocal(fastEngineModel(savedFast.engine, savedFast.modelId));
+                } else if (state === 'blocked') {
+                    setLocalNeedsReconnect(true);
+                }
+            });
+        }
         const savedModel = LOCAL_MODELS.find((m) => m.tag === savedLocal);
         if (savedModel) {
             probeOllama().then(async (state) => {
@@ -245,6 +258,12 @@ export function useEngine(getChats: () => ChatTurn[] = () => []) {
             setLocalTransport(null);
             return;
         }
+        if (local.engine === 'splash' || local.engine === 'lmstudio') {
+            // Fast engines get plain chat. Tool calls through them are not tested yet.
+            const fast = FAST_ENGINES[local.engine];
+            setLocalTransport(new TextStreamerTransport(openaiStreamer(fast.base, local.tag, { label: fast.label }), local.engine));
+            return;
+        }
         // Plain chat right away; the agent (with tools) loads on demand to keep the first page small.
         setLocalTransport(new TextStreamerTransport(ollamaStreamer(local.tag), 'ollama'));
         let cancelled = false;
@@ -270,7 +289,7 @@ export function useEngine(getChats: () => ChatTurn[] = () => []) {
         setLocal(model);
         setLocalNeedsReconnect(false);
         try {
-            if (model) localStorage.setItem(LOCAL_KEY, model.tag);
+            if (model) localStorage.setItem(LOCAL_KEY, encodeSaved(model));
             else localStorage.removeItem(LOCAL_KEY);
         } catch {
             // ignore
