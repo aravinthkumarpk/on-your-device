@@ -8,7 +8,7 @@
 #   ood stop             stop the gateway and unload the model
 #   ood status           charger, battery, memory, what's running
 #   ood web on|off       turn web search and page fetches on or off
-#   ood pull hermes      download the agent-tuned Inkling 2 Mini (9.1 GB) for an A/B test
+#   ood pull hermes|whittle   download an A/B candidate (Inkling Hermes 9.1 GB, Whittle 9B MLX 2.6 GB)
 #   ood log              last 20 web searches and fetches sent from this Mac
 #   ood meh "note"       log that something went wrong
 #
@@ -80,10 +80,11 @@ guard() {
   say "Safety check passed: on charger, battery ${pct}%, ${free}% memory free, no other model running."
 }
 
-model_up() { curl -sf "http://127.0.0.1:$MODEL_PORT/health" 2>/dev/null | grep -q ok; }
+model_up() { curl -sf "http://127.0.0.1:$MODEL_PORT/health" 2>/dev/null | grep -q ok || curl -sf "http://127.0.0.1:$MODEL_PORT/v1/models" >/dev/null 2>&1; }
 
 start_model() {
   if [ -f "$OOD_HOME/model.pid" ] && kill -0 "$(cat "$OOD_HOME/model.pid")" 2>/dev/null; then return; fi
+  [ "${OOD_ENGINE:-llama}" = mlx ] && { start_mlx; return; }
   command -v llama-server >/dev/null || die "llama-server not found. It's in Homebrew: brew install llama.cpp (ask Claude first if unsure)."
   pick_model
   local src=()
@@ -107,6 +108,20 @@ start_model() {
   say "Model ready."
 }
 
+# A/B only: an MLX model (e.g. Whittle 9B) through mlx_lm.server from our own venv.
+# mlx_lm.server has no API key, so while it runs a web page could call it. Trial use only.
+start_mlx() {
+  local py="$OOD_HOME/mlx/bin/python" m="${OOD_MLX_MODEL:-$OOD_HOME/models/whittle-9b-mlx}"
+  [ -x "$py" ] && [ -d "$m" ] || die "MLX model not set up. Run: ood pull whittle"
+  say "Loading MLX model $(basename "$m") (thinking off)..."
+  clean_env nohup "$py" -m mlx_lm.server --model "$m" --trust-remote-code --host 127.0.0.1 --port "$MODEL_PORT" \
+    --temp 0.6 --top-p 0.95 --top-k 20 --max-tokens 2048 \
+    --chat-template-args '{"enable_thinking":false}' > "$OOD_HOME/logs/model.log" 2>&1 &
+  echo $! > "$OOD_HOME/model.pid"
+  for _ in $(seq 1 180); do model_up && break; kill -0 "$(cat "$OOD_HOME/model.pid")" 2>/dev/null || break; sleep 1; done
+  model_up || { stop_model; die "MLX model didn't load. See $OOD_HOME/logs/model.log"; }
+  say "Model ready (MLX)."
+}
 stop_model() {
   if [ -f "$OOD_HOME/model.pid" ]; then kill "$(cat "$OOD_HOME/model.pid")" 2>/dev/null || true; rm -f "$OOD_HOME/model.pid"; fi
 }
@@ -246,7 +261,20 @@ TXT
     # Download a model file for A/B tests. Only on the charger. Resumes if cut off.
     case "${1:-}" in
       hermes) url=https://huggingface.co/AtomicChat/Inkling-2-Mini-Hermes-Agent-LoRA/resolve/main/Inkling-2-Mini-Hermes-AD-IQ2_M.gguf ;;
-      *) die "usage: ood pull hermes   (Inkling 2 Mini tuned for agent loops, IQ2_M, 9.1 GB)" ;;
+      whittle)
+        # Whittle 9B (ternary Qwen3.5 9B, MLX, 2.6 GB). Gated: accept its licence on
+        # huggingface.co/literal-labs/whittle-9b-mlx and run "hf auth login" first.
+        pmset -g batt 2>/dev/null | grep -q "AC Power" || die "not on the charger. Plug in first."
+        command -v python3 >/dev/null || die "needs python3 (3.11 or newer)"
+        [ -x "$OOD_HOME/mlx/bin/python" ] || python3 -m venv "$OOD_HOME/mlx"
+        "$OOD_HOME/mlx/bin/pip" install -q "mlx==0.32.4" "mlx-lm==0.32.2" huggingface_hub || die "pip install failed"
+        "$OOD_HOME/mlx/bin/hf" download literal-labs/whittle-9b-mlx --local-dir "$OOD_HOME/models/whittle-9b-mlx" \
+          || die "download failed. Accept the licence on the model page, run: $OOD_HOME/mlx/bin/hf auth login, then try again."
+        (cd "$OOD_HOME/models/whittle-9b-mlx" && shasum -a 256 -c SHA256SUMS) || die "checksum mismatch, don't use it"
+        say "Done. To try it: echo OOD_ENGINE=mlx >> $OOD_HOME/config.env, then ood stop and ood start."
+        say "Note: non-production licence (fine for trying, not for shipping). To go back, remove OOD_ENGINE from $OOD_HOME/config.env."
+        exit 0 ;;
+      *) die "usage: ood pull hermes|whittle" ;;
     esac
     pmset -g batt 2>/dev/null | grep -q "AC Power" || die "not on the charger. Plug in first."
     mkdir -p "$OOD_HOME/models"; f="$OOD_HOME/models/$(basename "$url")"
