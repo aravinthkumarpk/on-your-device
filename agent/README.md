@@ -55,7 +55,15 @@ bin/ood setup      # installs OpenClaw 2026.12.1 into ~/.ood/runtime, asks for y
 bin/ood start      # needs the charger, 80%+ battery, Ollama quit
 ```
 
-Model choice: 24 GB Macs use Inkling Fast (`LuceLoop-26B-Fast IQ4_NL-16GB`) at 32K context, 16 GB Macs use Inkling 2 Mini GSQ IQ2_S at 16K. Point at any other `.gguf` with `OOD_MODEL_FILE=/path/model.gguf` in `~/.ood/config.env`. The launcher never downloads a model (`--offline`).
+Model choice: 24 GB Macs use Inkling Fast (`LuceLoop-26B-Fast IQ4_NL-16GB`), 16 GB Macs use Inkling 2 Mini GSQ IQ2_S, both at 16K context (set `OOD_CTX=32768` in `~/.ood/config.env` if you have room). Point at any other model with `OOD_MODEL_FILE=/path/model.gguf` or `OOD_MODEL_HF=repo:quant`. The launcher never downloads a model (`--offline`).
+
+## What protects your Mac
+
+- **Your shell's secrets stay out.** The model and OpenClaw start with an empty environment plus a short list of our own names. Tokens in your shell (GitHub, Slack, cloud keys) never reach them, so OpenClaw can't show them in the process list or auto-install plugins for them.
+- **Only our plugin loads.** `plugins.allow: ["ood"]`. Stock OpenClaw loads about 20 (cloud providers, browser, computer use, channels).
+- **Nothing on the network.** Gateway and model listen on 127.0.0.1 only, Bonjour is off, channels are skipped, and the gateway token goes by env, not the command line.
+- **The model needs a key.** llama-server uses `--api-key-file ~/.ood/model-key`, so a web page in your browser can't call it.
+- **Memory.** Won't start under 25% free memory. The watchdog unloads the model under 10% free, or if you unplug.
 
 Daily use:
 

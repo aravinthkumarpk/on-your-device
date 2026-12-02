@@ -6,7 +6,7 @@ set -u
 cd "$(dirname "$0")/.."
 OUT=${1:?outdir}; mkdir -p "$OUT"
 export OOD_HOME="$OUT/ood-home" HOME="$OUT/home" OOD_PLUGINS="$PWD/plugins"
-export OOD_MODEL_URL=http://127.0.0.1:18555/v1 OOD_BRAVE_URL=http://127.0.0.1:18555 BRAVE_API_KEY=test-key
+export OOD_MODEL_URL=http://127.0.0.1:18555/v1 OOD_BRAVE_URL=http://127.0.0.1:18555 OOD_BRAVE_KEY=test-key
 mkdir -p "$HOME" "$OOD_HOME"
 cp config/openclaw.json5 "$OOD_HOME/openclaw.json5"
 export OPENCLAW_CONFIG_PATH="$OOD_HOME/openclaw.json5" OPENCLAW_STATE_DIR="$OOD_HOME/state"

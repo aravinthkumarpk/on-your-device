@@ -2,6 +2,8 @@
 // Goals: small prompt for small local models, safe defaults, two agents.
 // Paths with ${OOD_HOME} are filled in by bin/ood at launch.
 {
+  discovery: { mdns: { mode: "off" } }, // don't announce this Mac on the local network
+
   gateway: {
     mode: "local",
     bind: "loopback", // never exposed to the network
@@ -44,6 +46,9 @@
   },
 
   plugins: {
+    // Only our plugin loads. Stock OpenClaw loads ~20 (cloud providers, browser,
+    // computer use, file transfer, channels) that a local build doesn't need.
+    allow: ["ood"],
     load: { paths: ["${OOD_PLUGINS}/ood"] },
     entries: {
       ood: { enabled: true },
@@ -55,13 +60,13 @@
     providers: {
       local: {
         baseUrl: "${OOD_MODEL_URL}",
-        apiKey: "local-no-key",
+        apiKey: "${OOD_MODEL_KEY}", // llama-server checks it, so other apps and web pages can't use the model,
         api: "openai-completions",
         models: [
           {
             id: "main",
             name: "On Your Device local model",
-            contextWindow: 32768, // ood sets the same -c on llama-server
+            contextWindow: 16384, // ood sets the same -c on llama-server
             maxTokens: 4096,
             compat: { supportsTools: true, toolSchemaProfile: "llamacpp" },
           },

@@ -27,7 +27,7 @@ function privateWords() {
 const text = (t, details = {}) => ({ content: [{ type: "text", text: t }], details });
 
 async function braveSearch(query, count, signal) {
-  const key = process.env.BRAVE_API_KEY;
+  const key = process.env.OOD_BRAVE_KEY;
   if (!key) throw new Error("No Brave key. Put it in ~/.ood/brave-key (ood setup does this).");
   const base = process.env.OOD_BRAVE_URL || "https://api.search.brave.com";
   const url = `${base}/res/v1/web/search?q=${encodeURIComponent(query)}&count=${count}`;

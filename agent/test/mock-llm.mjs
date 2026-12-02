@@ -20,6 +20,15 @@ http.createServer((req, res) => {
   }
   if (req.method === "GET" && req.url === "/health") { res.writeHead(200); return res.end('{"status":"ok"}'); }
   if (req.method === "GET") { res.writeHead(200, { "content-type": "application/json" }); return res.end(JSON.stringify({ data: [{ id: "mock" }], object: "list" })); }
+  // Like llama-server --api-key-file: refuse model calls without the key.
+  const keyFile = process.env.MOCK_KEY_FILE;
+  if (keyFile && fs.existsSync(keyFile)) {
+    const want = "Bearer " + fs.readFileSync(keyFile, "utf8").trim();
+    if (req.headers.authorization !== want) {
+      fs.appendFileSync(log, JSON.stringify({ url: req.url, rejected: "bad-key", auth: (req.headers.authorization || "none").slice(0, 14), ua: req.headers["user-agent"] || "" }) + "\n");
+      res.writeHead(401, { "content-type": "application/json" }); return res.end('{"error":"invalid api key"}');
+    }
+  }
   let body = "";
   req.on("data", d => body += d);
   req.on("end", () => {
