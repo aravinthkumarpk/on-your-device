@@ -8,6 +8,7 @@
 #   ood stop             stop the gateway and unload the model
 #   ood status           charger, battery, memory, what's running
 #   ood web on|off       turn web search and page fetches on or off
+#   ood pull hermes      download the agent-tuned Inkling 2 Mini (9.1 GB) for an A/B test
 #   ood log              last 20 web searches and fetches sent from this Mac
 #   ood meh "note"       log that something went wrong
 #
@@ -239,10 +240,23 @@ TXT
       *) die "usage: ood web on|off" ;;
     esac
     ;;
+  pull)
+    # Download a model file for A/B tests. Only on the charger. Resumes if cut off.
+    case "${1:-}" in
+      hermes) url=https://huggingface.co/AtomicChat/Inkling-2-Mini-Hermes-Agent-LoRA/resolve/main/Inkling-2-Mini-Hermes-AD-IQ2_M.gguf ;;
+      *) die "usage: ood pull hermes   (Inkling 2 Mini tuned for agent loops, IQ2_M, 9.1 GB)" ;;
+    esac
+    pmset -g batt 2>/dev/null | grep -q "AC Power" || die "not on the charger. Plug in first."
+    mkdir -p "$OOD_HOME/models"; f="$OOD_HOME/models/$(basename "$url")"
+    say "Downloading $(basename "$url") (9.1 GB) to $OOD_HOME/models ..."
+    curl -fL -C - --progress-bar -o "$f" "$url" || die "download failed. Run it again to resume."
+    say "Done. To try it: echo 'OOD_MODEL_FILE=$f' >> $OOD_HOME/config.env, then ood stop and ood start."
+    say "To go back: remove that line from $OOD_HOME/config.env."
+    ;;
   log) tail -n 20 "$OOD_HOME/search-log.jsonl" 2>/dev/null || say "Nothing sent yet." ;;
   meh)
     node -e 'const fs=require("fs");fs.appendFileSync(process.argv[1],JSON.stringify({at:new Date().toISOString(),note:process.argv[2]||"",source:"cli"})+"\n")' "$OOD_HOME/feedback.jsonl" "${*:-}"
     say "Logged. Thanks."
     ;;
-  help|*) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//' ;;
+  help|*) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//' ;;
 esac
