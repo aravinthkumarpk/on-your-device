@@ -55,6 +55,9 @@
     // Only our plugin loads. Stock OpenClaw loads ~20 (cloud providers, browser,
     // computer use, file transfer, channels) that a local build doesn't need.
     allow: ["ood"],
+    // memory-core loads even past the allowlist and writes memory files that go into
+    // every prompt. Off for now; memory comes back later as our own small plugin.
+    slots: { memory: "none" },
     load: { paths: ["${OOD_PLUGINS}/ood"] },
     entries: {
       ood: { enabled: true },
