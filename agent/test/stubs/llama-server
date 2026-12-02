@@ -1,0 +1,5 @@
+#!/bin/bash
+# Stand-in for llama-server: records its arguments and serves the mock model.
+echo "$@" > "${OOD_HOME}/llama-args.txt"
+port=8091; while [ $# -gt 0 ]; do [ "$1" = --port ] && port=$2; shift; done
+MOCK_PORT=$port MOCK_LOG="${OOD_HOME}/model-requests.jsonl" exec node "$(dirname "$0")/../mock-llm.mjs"

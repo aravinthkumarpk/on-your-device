@@ -1,0 +1,72 @@
+// On Your Device: local agent profile for OpenClaw (pi core underneath).
+// Goals: small prompt for small local models, safe defaults, two agents.
+// Paths with ${OOD_HOME} are filled in by bin/ood at launch.
+{
+  gateway: {
+    mode: "local",
+    bind: "loopback", // never exposed to the network
+    port: 18789,
+    auth: { mode: "token" },
+  },
+
+  agents: {
+    ownership: "explicit",
+    defaults: {
+      systemAgent: { agentId: "code" },
+      model: { primary: "local/main" },
+      skills: [], // no bundled skills in the prompt; add vetted ones per agent later
+    },
+    entries: {
+      // Code: full pi toolset, every new command asked first.
+      code: {
+        workspace: "${OOD_HOME}/workspaces/code",
+        tools: {
+          allow: ["read", "write", "edit", "apply_patch", "ls", "exec", "process", "search_web", "web_fetch", "mac_health"],
+        },
+      },
+      // Assistant: no shell, no file changes. Reads, web, Mac health.
+      assistant: {
+        workspace: "${OOD_HOME}/workspaces/assistant",
+        tools: {
+          allow: ["read", "ls", "search_web", "web_fetch", "mac_health"],
+        },
+      },
+    },
+  },
+
+  tools: {
+    // Direct schemas: the catalog is small, so search/describe/dispatch would only add turns.
+    toolSearch: false,
+    exec: { mode: "ask" }, // allowlist runs, anything new asks you
+    elevated: { enabled: false },
+    // Things the model may never touch, whatever an agent allows.
+    deny: ["openclaw", "gateway", "plugins", "skill_workshop", "skill_library", "message", "browser", "nodes", "computer", "automations", "web_search"],
+  },
+
+  plugins: {
+    load: { paths: ["${OOD_PLUGINS}/ood"] },
+    entries: {
+      ood: { enabled: true },
+    },
+  },
+
+  models: {
+    mode: "merge",
+    providers: {
+      local: {
+        baseUrl: "${OOD_MODEL_URL}",
+        apiKey: "local-no-key",
+        api: "openai-completions",
+        models: [
+          {
+            id: "main",
+            name: "On Your Device local model",
+            contextWindow: 32768, // ood sets the same -c on llama-server
+            maxTokens: 4096,
+            compat: { supportsTools: true, toolSchemaProfile: "llamacpp" },
+          },
+        ],
+      },
+    },
+  },
+}

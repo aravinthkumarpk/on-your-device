@@ -1,0 +1,2 @@
+#!/bin/bash
+echo $(( ${FAKE_RAM_GB:-24} * 1073741824 ))

@@ -1,0 +1,202 @@
+#!/bin/bash
+# ood: start and stop the On Your Device local agent on a Mac.
+# OpenClaw (pi core) + our profile and plugin + one llama-server model.
+#
+#   ood setup            one-time: install pinned OpenClaw, save your Brave key, make folders
+#   ood start            safety check, start the model and the gateway, open the window
+#   ood chat [code|assistant]   terminal chat with one agent (starts things if needed)
+#   ood stop             stop the gateway and unload the model
+#   ood status           charger, battery, memory, what's running
+#   ood web on|off       turn web search and page fetches on or off
+#   ood log              last 20 web searches and fetches sent from this Mac
+#   ood meh "note"       log that something went wrong
+#
+# Safety: a model only starts on the charger, battery 80% or more, and with no
+# other model server running. A watchdog unloads the model if you unplug.
+set -euo pipefail
+
+OOD_HOME=${OOD_HOME:-$HOME/.ood}
+AGENT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+OPENCLAW_VERSION=2026.12.1
+MODEL_PORT=${OOD_MODEL_PORT:-8091}
+GATEWAY_PORT=18789
+RUNTIME="$OOD_HOME/runtime"
+OC="$RUNTIME/node_modules/openclaw/openclaw.mjs"
+[ -f "$OOD_HOME/config.env" ] && . "$OOD_HOME/config.env"
+
+say() { printf '%s\n' "$*"; }
+die() { printf 'ood: %s\n' "$*" >&2; exit 1; }
+notify() { command -v osascript >/dev/null && osascript -e "display notification \"$1\" with title \"On Your Device\"" >/dev/null 2>&1 || true; }
+
+node_ok() {
+  command -v node >/dev/null || return 1
+  node -e 'const [a,b]=process.versions.node.split(".").map(Number);process.exit(a>=26||(a===24&&b>=16)||a===25?0:1)'
+}
+
+ram_gb() { echo $(( $(sysctl -n hw.memsize 2>/dev/null || echo 0) / 1073741824 )); }
+
+pick_model() {
+  # Override any of these in ~/.ood/config.env
+  if [ "$(ram_gb)" -ge 24 ]; then OOD_CTX=${OOD_CTX:-32768}; else OOD_CTX=${OOD_CTX:-16384}; fi
+  if [ -n "${OOD_MODEL_HF:-}" ] || [ -n "${OOD_MODEL_FILE:-}" ]; then return; fi
+  if [ "$(ram_gb)" -ge 24 ]; then
+    OOD_MODEL_REPO=${OOD_MODEL_REPO:-Lucebox/LuceLoop-26B-Fast-GGUF}
+    OOD_MODEL_FILE_SUFFIX=${OOD_MODEL_FILE_SUFFIX:-IQ4_NL-16GB.gguf}
+    OOD_CTX=${OOD_CTX:-32768}
+  else
+    OOD_MODEL_HF=ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF:IQ2_S
+    OOD_CTX=${OOD_CTX:-16384}
+  fi
+}
+
+guard() {
+  local batt pct
+  batt=$(pmset -g batt 2>/dev/null) || die "can't read power state (pmset). Is this a Mac?"
+  echo "$batt" | grep -q "AC Power" || die "not on the charger. Plug in and try again."
+  pct=$(echo "$batt" | grep -oE '[0-9]+%' | head -1 | tr -d %)
+  [ "${pct:-0}" -ge 80 ] || die "battery at ${pct}%. Wait until it's 80% or more."
+  if pgrep -x ollama >/dev/null || pgrep -f "Ollama.app" >/dev/null; then
+    die "Ollama is running. Quit it from the menu bar first (one model at a time)."
+  fi
+  if pgrep -x llama-server >/dev/null && [ ! -f "$OOD_HOME/model.pid" ]; then
+    die "another llama-server is running. Stop it first (one model at a time)."
+  fi
+  say "Safety check passed: on charger, battery ${pct}%, no other model running."
+}
+
+model_up() { curl -sf "http://127.0.0.1:$MODEL_PORT/health" 2>/dev/null | grep -q ok; }
+
+start_model() {
+  if [ -f "$OOD_HOME/model.pid" ] && kill -0 "$(cat "$OOD_HOME/model.pid")" 2>/dev/null; then return; fi
+  command -v llama-server >/dev/null || die "llama-server not found. It's in Homebrew: brew install llama.cpp (ask Claude first if unsure)."
+  pick_model
+  local src=()
+  if [ -n "${OOD_MODEL_FILE:-}" ]; then src=(-m "$OOD_MODEL_FILE")
+  elif [ -n "${OOD_MODEL_HF:-}" ]; then src=(-hf "$OOD_MODEL_HF")
+  else
+    local f
+    f=$(ls "$HOME/Library/Caches/llama.cpp/" 2>/dev/null | grep -i "$(basename "$OOD_MODEL_REPO" | cut -c1-12)" | grep -- "$OOD_MODEL_FILE_SUFFIX" | head -1 || true)
+    [ -n "$f" ] || die "model $OOD_MODEL_REPO ($OOD_MODEL_FILE_SUFFIX) isn't downloaded. Set OOD_MODEL_FILE in ~/.ood/config.env to a .gguf you have."
+    src=(-m "$HOME/Library/Caches/llama.cpp/$f")
+  fi
+  say "Loading model at ${OOD_CTX} context (one slot, prompt cache capped at 1 GB)..."
+  # --offline: never download a model silently. -np 1: one conversation slot.
+  LLAMA_ARG_CACHE_RAM=1024 nohup llama-server "${src[@]}" --offline -c "$OOD_CTX" -np 1 -ngl 99 --jinja \
+    --host 127.0.0.1 --port "$MODEL_PORT" > "$OOD_HOME/logs/model.log" 2>&1 &
+  echo $! > "$OOD_HOME/model.pid"
+  for _ in $(seq 1 180); do model_up && break; kill -0 "$(cat "$OOD_HOME/model.pid")" 2>/dev/null || break; sleep 1; done
+  model_up || { stop_model; die "model didn't load. See $OOD_HOME/logs/model.log"; }
+  say "Model ready."
+}
+
+stop_model() {
+  if [ -f "$OOD_HOME/model.pid" ]; then kill "$(cat "$OOD_HOME/model.pid")" 2>/dev/null || true; rm -f "$OOD_HOME/model.pid"; fi
+}
+
+env_for_openclaw() {
+  export OOD_HOME OOD_PLUGINS="$AGENT_DIR/plugins" OOD_MODEL_URL="http://127.0.0.1:$MODEL_PORT/v1"
+  # OpenClaw writes state and backups next to its config, so run from a copy in OOD_HOME.
+  cp "$AGENT_DIR/config/openclaw.json5" "$OOD_HOME/openclaw.json5"
+  export OPENCLAW_CONFIG_PATH="$OOD_HOME/openclaw.json5" OPENCLAW_STATE_DIR="$OOD_HOME/state"
+  export BRAVE_API_KEY
+  BRAVE_API_KEY=$(cat "$OOD_HOME/brave-key" 2>/dev/null || true)
+  export OPENCLAW_GATEWAY_TOKEN
+  OPENCLAW_GATEWAY_TOKEN=$(cat "$OOD_HOME/gateway-token")
+}
+
+gateway_up() { curl -sf "http://127.0.0.1:$GATEWAY_PORT/" >/dev/null 2>&1; }
+
+start_gateway() {
+  gateway_up && return
+  env_for_openclaw
+  nohup node "$OC" gateway --port "$GATEWAY_PORT" --bind loopback --auth token --token "$OPENCLAW_GATEWAY_TOKEN" \
+    > "$OOD_HOME/logs/gateway.log" 2>&1 &
+  echo $! > "$OOD_HOME/gateway.pid"
+  for _ in $(seq 1 60); do gateway_up && break; sleep 1; done
+  gateway_up || die "gateway didn't start. See $OOD_HOME/logs/gateway.log"
+}
+
+stop_gateway() {
+  if [ -f "$OOD_HOME/gateway.pid" ]; then kill "$(cat "$OOD_HOME/gateway.pid")" 2>/dev/null || true; rm -f "$OOD_HOME/gateway.pid"; fi
+}
+
+start_watchdog() {
+  [ -f "$OOD_HOME/watchdog.pid" ] && kill -0 "$(cat "$OOD_HOME/watchdog.pid")" 2>/dev/null && return
+  (
+    while [ -f "$OOD_HOME/model.pid" ]; do
+      if ! pmset -g batt 2>/dev/null | grep -q "AC Power"; then
+        kill "$(cat "$OOD_HOME/model.pid")" 2>/dev/null || true; rm -f "$OOD_HOME/model.pid"
+        notify "Unplugged, so the model was unloaded to protect your battery. Plug in and run: ood start"
+        break
+      fi
+      sleep 30
+    done
+  ) > /dev/null 2>&1 &
+  echo $! > "$OOD_HOME/watchdog.pid"
+}
+
+need_setup() { [ -f "$OC" ] && [ -f "$OOD_HOME/gateway-token" ] || die "run 'ood setup' first."; }
+
+cmd=${1:-help}; shift || true
+mkdir -p "$OOD_HOME/logs"
+case "$cmd" in
+  setup)
+    node_ok || die "needs Node 24.16 or newer (brew install node). Found: $(node --version 2>/dev/null || echo none)"
+    mkdir -p "$RUNTIME" "$OOD_HOME/workspaces/code" "$OOD_HOME/workspaces/assistant"
+    chmod 700 "$OOD_HOME"
+    say "Installing OpenClaw $OPENCLAW_VERSION (pinned) into $RUNTIME ..."
+    [ -f "$RUNTIME/package.json" ] || echo '{"private":true}' > "$RUNTIME/package.json"
+    if [ ! -f "$OC" ] || [ "$(node -p "require('$RUNTIME/node_modules/openclaw/package.json').version" 2>/dev/null)" != "$OPENCLAW_VERSION" ]; then
+      (cd "$RUNTIME" && npm install --no-fund --no-audit "openclaw@$OPENCLAW_VERSION" >/dev/null)
+    fi
+    [ -f "$OOD_HOME/gateway-token" ] || { node -e 'console.log(require("crypto").randomBytes(24).toString("hex"))' > "$OOD_HOME/gateway-token"; chmod 600 "$OOD_HOME/gateway-token"; }
+    if [ ! -s "$OOD_HOME/brave-key" ]; then
+      printf 'Paste your Brave Search API key (hidden, Enter to skip): '; read -rs key; echo
+      [ -n "$key" ] && { printf '%s' "$key" > "$OOD_HOME/brave-key"; chmod 600 "$OOD_HOME/brave-key"; }
+    fi
+    [ -f "$OOD_HOME/private-words.txt" ] || cat > "$OOD_HOME/private-words.txt" <<'TXT'
+# Words that must never go out in a web search: names, your employer, project names.
+# One per line. Emails, phone numbers, file paths and keys are removed automatically.
+TXT
+    env_for_openclaw
+    node "$OC" config validate
+    say "Done. Add private words to $OOD_HOME/private-words.txt, then run: ood start"
+    ;;
+  start)
+    need_setup; guard; start_model; start_watchdog; start_gateway
+    env_for_openclaw
+    say "Gateway on 127.0.0.1:$GATEWAY_PORT (this Mac only). Opening the window..."
+    node "$OC" dashboard || true
+    ;;
+  chat)
+    need_setup; agent=${1:-code}
+    [ "$agent" = code ] || [ "$agent" = assistant ] || die "agent is code or assistant"
+    model_up || { guard; start_model; start_watchdog; }
+    start_gateway; env_for_openclaw
+    exec node "$OC" tui "agent:$agent:main" --token "$OPENCLAW_GATEWAY_TOKEN"
+    ;;
+  stop)
+    stop_gateway; stop_model
+    [ -f "$OOD_HOME/watchdog.pid" ] && { kill "$(cat "$OOD_HOME/watchdog.pid")" 2>/dev/null || true; rm -f "$OOD_HOME/watchdog.pid"; }
+    say "Stopped. Model unloaded."
+    ;;
+  status)
+    node -e "import('$AGENT_DIR/plugins/ood/index.js').then(m=>m.macHealth()).then(h=>console.log(JSON.stringify(h,null,1)))"
+    model_up && say "Model: running on 127.0.0.1:$MODEL_PORT" || say "Model: not loaded"
+    gateway_up && say "Gateway: running on 127.0.0.1:$GATEWAY_PORT" || say "Gateway: stopped"
+    [ -f "$OOD_HOME/web-off" ] && say "Web: OFF" || say "Web: on (Brave, scrubbed, logged)"
+    ;;
+  web)
+    case "${1:-}" in
+      off) touch "$OOD_HOME/web-off"; say "Web search and page fetches are OFF." ;;
+      on) rm -f "$OOD_HOME/web-off"; say "Web search is ON. Only scrubbed search words leave the Mac." ;;
+      *) die "usage: ood web on|off" ;;
+    esac
+    ;;
+  log) tail -n 20 "$OOD_HOME/search-log.jsonl" 2>/dev/null || say "Nothing sent yet." ;;
+  meh)
+    node -e 'const fs=require("fs");fs.appendFileSync(process.argv[1],JSON.stringify({at:new Date().toISOString(),note:process.argv[2]||"",source:"cli"})+"\n")' "$OOD_HOME/feedback.jsonl" "${*:-}"
+    say "Logged. Thanks."
+    ;;
+  help|*) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//' ;;
+esac
