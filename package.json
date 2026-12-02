@@ -15,6 +15,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:e2e": "playwright test",
+    "test:agent": "node --test agent/test/*.test.mjs",
     "serve:out": "node tests/e2e/static-server.mjs"
   },
   "dependencies": {
