@@ -31,7 +31,7 @@ export GITHUB_TOKEN=ghp_FAKESECRET123 SLACK_TOKEN=xoxp-FAKESECRET456
 export OOD_MODEL_FILE="$OUT/fake.gguf"; touch "$OOD_MODEL_FILE"
 timeout 180 bin/ood start > "$OUT/s3.log" 2>&1
 check "starts on charger" "grep -q 'Model ready' $OUT/s3.log && grep -q 'Gateway on 127.0.0.1' $OUT/s3.log"
-check "model flags: offline, one slot, loopback, key, 16K" "grep -q -- '--offline' $OOD_HOME/llama-args.txt && grep -q -- '-np 1' $OOD_HOME/llama-args.txt && grep -q -- '--host 127.0.0.1' $OOD_HOME/llama-args.txt && grep -q -- '--api-key-file' $OOD_HOME/llama-args.txt && grep -q -- '-c 16384' $OOD_HOME/llama-args.txt"
+check "model flags: offline, one slot, loopback, key, 32K" "grep -q -- '--offline' $OOD_HOME/llama-args.txt && grep -q -- '-np 1' $OOD_HOME/llama-args.txt && grep -q -- '--host 127.0.0.1' $OOD_HOME/llama-args.txt && grep -q -- '--api-key-file' $OOD_HOME/llama-args.txt && grep -q -- '-c 32768' $OOD_HOME/llama-args.txt"
 check "model key saved private (600)" "[ \"\$(stat -c %a $OOD_HOME/model-key)\" = 600 ]"
 check "model refuses calls without the key" "[ \"\$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:8091/v1/chat/completions -d '{}')\" = 401 ]"
 gpid=$(cat $OOD_HOME/gateway.pid); mpid=$(cat $OOD_HOME/model.pid)
@@ -62,6 +62,6 @@ check "watchdog unloads the model when unplugged" "[ ! -f $OOD_HOME/model.pid ] 
 
 bin/ood stop > /dev/null 2>&1; sleep 2
 check "stop leaves nothing running" "! curl -sf http://127.0.0.1:18789/ >/dev/null && ! curl -sf http://127.0.0.1:8091/health >/dev/null"
-check "nothing written inside the repo" "[ -z \"\$(git status --porcelain --untracked-files=all . | grep -v -E ' agent/(README.md|bin/|config/openclaw.json5|lib/|plugins/ood/|test/)')\" ] && [ \$(ls config | wc -l) = 1 ]"
+check "nothing written inside the repo" "[ -z \"\$(git status --porcelain --untracked-files=all . | grep -v -E ' agent/(README.md|bin/|config/openclaw.json5|lib/|plugins/ood/|test/|workspace/)')\" ] && [ \$(ls config | wc -l) = 1 ]"
 echo "passed $pass, failed $fail"
 [ "$fail" = 0 ]

@@ -37,7 +37,7 @@ clean_env() {
     OOD_WEB="${OOD_WEB:-}" OOD_BRAVE_URL="${OOD_BRAVE_URL:-}" OOD_BRAVE_KEY="${OOD_BRAVE_KEY:-}" \
     OPENCLAW_CONFIG_PATH="${OPENCLAW_CONFIG_PATH:-}" OPENCLAW_STATE_DIR="${OPENCLAW_STATE_DIR:-}" \
     OPENCLAW_GATEWAY_TOKEN="${OPENCLAW_GATEWAY_TOKEN:-}" \
-    OPENCLAW_DISABLE_BONJOUR=1 OPENCLAW_SKIP_CHANNELS=1 OPENCLAW_EXEC_SHELL_SNAPSHOT=0 OPENCLAW_NO_RESPAWN=1 \
+    OPENCLAW_DISABLE_BONJOUR=1 OPENCLAW_SKIP_CHANNELS=1 OPENCLAW_NO_AUTO_UPDATE=1 OPENCLAW_EXEC_SHELL_SNAPSHOT=0 OPENCLAW_NO_RESPAWN=1 \
     LLAMA_ARG_CACHE_RAM=1024 "$@"
 }
 free_pct() { memory_pressure 2>/dev/null | grep -oE 'free percentage: [0-9]+' | grep -oE '[0-9]+$' || echo 100; }
@@ -52,14 +52,13 @@ ram_gb() { echo $(( $(sysctl -n hw.memsize 2>/dev/null || echo 0) / 1073741824 )
 
 pick_model() {
   # Override any of these in ~/.ood/config.env
-  OOD_CTX=${OOD_CTX:-16384} # 16K keeps memory down; set OOD_CTX=32768 in config.env if you have room
+  OOD_CTX=${OOD_CTX:-32768} # 32K with an 8-bit KV cache; set OOD_CTX=16384 in config.env to save memory
   if [ -n "${OOD_MODEL_HF:-}" ] || [ -n "${OOD_MODEL_FILE:-}" ]; then return; fi
   if [ "$(ram_gb)" -ge 24 ]; then
     OOD_MODEL_REPO=${OOD_MODEL_REPO:-Lucebox/LuceLoop-26B-Fast-GGUF}
     OOD_MODEL_FILE_SUFFIX=${OOD_MODEL_FILE_SUFFIX:-IQ4_NL-16GB.gguf}
   else
     OOD_MODEL_HF=ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF:IQ2_S
-    OOD_CTX=${OOD_CTX:-16384}
   fi
 }
 
@@ -99,7 +98,7 @@ start_model() {
   # --offline: never download a model silently. -np 1: one conversation slot.
   # --api-key-file: web pages in your browser can't call the model without the key.
   model_key
-  clean_env nohup llama-server "${src[@]}" --offline -c "$OOD_CTX" -np 1 -ngl 99 --jinja \
+  clean_env nohup llama-server "${src[@]}" --offline -c "$OOD_CTX" -np 1 -ngl 99 --jinja -fa on --cache-type-k q8_0 --cache-type-v q8_0 --cache-reuse 256 \
     --api-key-file "$OOD_HOME/model-key" --host 127.0.0.1 --port "$MODEL_PORT" > "$OOD_HOME/logs/model.log" 2>&1 &
   echo $! > "$OOD_HOME/model.pid"
   for _ in $(seq 1 180); do model_up && break; kill -0 "$(cat "$OOD_HOME/model.pid")" 2>/dev/null || break; sleep 1; done
@@ -111,6 +110,21 @@ stop_model() {
   if [ -f "$OOD_HOME/model.pid" ]; then kill "$(cat "$OOD_HOME/model.pid")" 2>/dev/null || true; rm -f "$OOD_HOME/model.pid"; fi
 }
 
+# Our short AGENTS.md per agent. Stock OpenClaw first-run files (from older runs)
+# are moved aside to .stock/, not deleted.
+seed_workspaces() {
+  local a ws f
+  for a in code assistant; do
+    ws="$OOD_HOME/workspaces/$a"; mkdir -p "$ws"
+    if [ -f "$ws/BOOTSTRAP.md" ] || [ -f "$ws/SOUL.md" ]; then
+      mkdir -p "$ws/.stock"
+      for f in AGENTS.md BOOTSTRAP.md SOUL.md IDENTITY.md USER.md TOOLS.md HEARTBEAT.md; do
+        [ -f "$ws/$f" ] && mv "$ws/$f" "$ws/.stock/$f"
+      done
+    fi
+    cp "$AGENT_DIR/workspace/$a/AGENTS.md" "$ws/AGENTS.md"
+  done
+}
 model_key() {
   [ -s "$OOD_HOME/model-key" ] || { (umask 077; od -An -tx1 -N24 /dev/urandom | tr -d ' \n' > "$OOD_HOME/model-key"); }
   chmod 600 "$OOD_HOME/model-key"
@@ -121,6 +135,7 @@ env_for_openclaw() {
   export OOD_HOME OOD_PLUGINS="$AGENT_DIR/plugins" OOD_MODEL_URL="http://127.0.0.1:$MODEL_PORT/v1"
   # OpenClaw writes state and backups next to its config, so run from a copy in OOD_HOME.
   cp "$AGENT_DIR/config/openclaw.json5" "$OOD_HOME/openclaw.json5"
+  seed_workspaces
   export OPENCLAW_CONFIG_PATH="$OOD_HOME/openclaw.json5" OPENCLAW_STATE_DIR="$OOD_HOME/state"
   # Not BRAVE_API_KEY: OpenClaw sees that name and tries to fetch its own Brave plugin from npm.
   export OOD_BRAVE_KEY

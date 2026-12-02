@@ -3,6 +3,8 @@
 // Paths with ${OOD_HOME} are filled in by bin/ood at launch.
 {
   discovery: { mdns: { mode: "off" } }, // don't announce this Mac on the local network
+  update: { checkOnStart: false, auto: { enabled: false } }, // no update calls; we pin the version
+  telemetry: { enabled: false },
 
   gateway: {
     mode: "local",
@@ -17,6 +19,10 @@
       systemAgent: { agentId: "code" },
       model: { primary: "local/main" },
       skills: [], // no bundled skills in the prompt; add vetted ones per agent later
+      // Stock first-run files (AGENTS, BOOTSTRAP, SOUL, IDENTITY, USER) add ~18K chars,
+      // about 5K tokens, to every turn. ood seeds one short AGENTS.md instead.
+      skipBootstrap: true,
+      bootstrapTotalMaxChars: 2000,
     },
     entries: {
       // Code: full pi toolset, every new command asked first.
@@ -66,8 +72,8 @@
           {
             id: "main",
             name: "On Your Device local model",
-            contextWindow: 16384, // ood sets the same -c on llama-server
-            maxTokens: 4096,
+            contextWindow: 32768, // ood sets the same -c on llama-server
+            maxTokens: 2048, // OpenClaw reserves this from the context; 4096 left only 12K for the prompt
             compat: { supportsTools: true, toolSchemaProfile: "llamacpp" },
           },
         ],

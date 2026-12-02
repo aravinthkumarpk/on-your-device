@@ -55,7 +55,7 @@ bin/ood setup      # installs OpenClaw 2026.12.1 into ~/.ood/runtime, asks for y
 bin/ood start      # needs the charger, 80%+ battery, Ollama quit
 ```
 
-Model choice: 24 GB Macs use Inkling Fast (`LuceLoop-26B-Fast IQ4_NL-16GB`), 16 GB Macs use Inkling 2 Mini GSQ IQ2_S, both at 16K context (set `OOD_CTX=32768` in `~/.ood/config.env` if you have room). Point at any other model with `OOD_MODEL_FILE=/path/model.gguf` or `OOD_MODEL_HF=repo:quant`. The launcher never downloads a model (`--offline`).
+Model choice: 24 GB Macs use Inkling Fast (`LuceLoop-26B-Fast IQ4_NL-16GB`), 16 GB Macs use Inkling 2 Mini GSQ IQ2_S, both at 32K context with an 8-bit KV cache (set `OOD_CTX=16384` in `~/.ood/config.env` to save memory, and match `contextWindow` in the config). Point at any other model with `OOD_MODEL_FILE=/path/model.gguf` or `OOD_MODEL_HF=repo:quant`. The launcher never downloads a model (`--offline`).
 
 ## What protects your Mac
 
@@ -63,6 +63,7 @@ Model choice: 24 GB Macs use Inkling Fast (`LuceLoop-26B-Fast IQ4_NL-16GB`), 16 
 - **Only our plugin loads.** `plugins.allow: ["ood"]`. Stock OpenClaw loads about 20 (cloud providers, browser, computer use, channels).
 - **Nothing on the network.** Gateway and model listen on 127.0.0.1 only, Bonjour is off, channels are skipped, and the gateway token goes by env, not the command line.
 - **The model needs a key.** llama-server uses `--api-key-file ~/.ood/model-key`, so a web page in your browser can't call it.
+- **Small prompt.** OpenClaw's stock first-run files (AGENTS, BOOTSTRAP, SOUL, IDENTITY, USER: about 5K tokens and a "what should I call you?" persona) are skipped. Each agent gets one short `AGENTS.md` from `workspace/`. Old ones are moved to `.stock/`, not deleted.
 - **Memory.** Won't start under 25% free memory. The watchdog unloads the model under 10% free, or if you unplug.
 
 Daily use:
