@@ -242,3 +242,19 @@ If you get "Worker error: {}", check that:
 **TypeScript errors with Navigator.gpu**: The global type declaration in `app/page.tsx` extends Navigator interface. Ensure this is present when working with WebGPU APIs.
 
 **Build warnings about lockfiles**: The project has a lockfile at root. This warning can be silenced by setting `outputFileTracingRoot` in `next.config.mjs` if needed.
+
+## Agent skills
+
+Matt Pocock's engineering skills live in `.claude/skills/` (source and version in `.claude/skills/SOURCE.md`).
+
+### Issue tracker
+
+Issues live in this repo's GitHub Issues, used through `gh`. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+The five default labels: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: `GLOSSARY.md` and `docs/adr/` at the repo root, created when first needed. See `docs/agents/domain.md`.
