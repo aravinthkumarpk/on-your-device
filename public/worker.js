@@ -3,7 +3,7 @@
 // page bundle. Keep this version in step with package.json.
 import {
   AutoProcessor,
-  Qwen3_5ForConditionalGeneration,
+  Qwen3_5ForCausalLM,
   TextStreamer,
   InterruptableStoppingCriteria,
   env,
@@ -36,11 +36,14 @@ async function loadModel({ id, dtype }) {
     model = null;
   }
   processor = await AutoProcessor.from_pretrained(id, { progress_callback: handleProgress });
-  model = await Qwen3_5ForConditionalGeneration.from_pretrained(id, {
+  // Text only. The ForCausalLM class skips the vision encoder, which we never
+  // use. Loading it cost an extra 62 to 205 MB download and, on the q4 path,
+  // doubled peak memory (1.7 GB vs 0.8 GB in a Node test of the 0.8B model).
+  // That pushed iPhone Safari over its per-tab limit, so the tab reloaded.
+  model = await Qwen3_5ForCausalLM.from_pretrained(id, {
     dtype: {
       embed_tokens: dtype,
       decoder_model_merged: dtype,
-      vision_encoder: dtype === "q4f16" ? "q4f16" : "fp16",
     },
     device: "webgpu",
     progress_callback: handleProgress,

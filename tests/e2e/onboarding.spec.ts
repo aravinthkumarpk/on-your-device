@@ -119,3 +119,30 @@ test('a download that keeps dropping blames the network, not the device, and cop
     expect(copied).toContain('Likely cause: The connection dropped 6 times midway');
     expect(copied).toMatch(/dropped decoder\.onnx at 20\.0 MB of 50\.0 MB \(connection dropped, try 1, huggingface\.co\)/);
 });
+
+// iPhone Safari closes a tab that runs out of memory and reloads it, with no
+// error. That used to land people back on the Download screen in a loop.
+test('a tab that dies mid-load explains itself instead of asking to download again', async ({ page }) => {
+    await page.goto('/?engine=fake&slowload=1');
+    await page.getByRole('button', { name: /^Start with/ }).click();
+    await expect(page.getByRole('progressbar')).toBeVisible();
+
+    await page.reload(); // what Safari does after killing the tab
+    const alert = page.locator('section[role=alert]');
+    await expect(alert).toContainText('closed itself while Qwen3.5 2B was loading');
+    await expect(page.getByRole('button', { name: /^Start with/ })).toHaveCount(0);
+
+    // Try again runs a clean load that can finish.
+    await page.getByRole('button', { name: 'Try again' }).click();
+    await expect(page.getByTestId('model-chip')).toHaveText('Qwen3.5 2B', { timeout: 15_000 });
+});
+
+test('a load that finished leaves no crash marker behind', async ({ page }) => {
+    await page.goto('/?engine=fake');
+    await page.getByRole('button', { name: /^Start with/ }).click();
+    await expect(page.getByTestId('model-chip')).not.toContainText('loading');
+    expect(await page.evaluate(() => localStorage.getItem('oyd:attempt'))).toBeNull();
+    await page.reload();
+    await expect(page.locator('section[role=alert]')).toHaveCount(0);
+    await expect(page.getByTestId('model-chip')).not.toContainText('loading');
+});

@@ -53,6 +53,48 @@ function readSaved(): BrowserModelKey | null {
     }
 }
 
+/**
+ * Set just before a model starts loading and cleared when it is ready or fails
+ * with an error. If it is still set when the page opens, the last load never
+ * finished: the browser closed the tab mid-load. iPhone Safari does this with
+ * no error when a tab goes over its memory limit, then reloads the page, which
+ * used to land people back on "Download" in a loop.
+ */
+const ATTEMPT_KEY = 'oyd:attempt';
+
+function markAttempt(key: BrowserModelKey) {
+    try {
+        localStorage.setItem(ATTEMPT_KEY, key);
+    } catch {
+        // ignore
+    }
+}
+
+function clearAttempt() {
+    try {
+        localStorage.removeItem(ATTEMPT_KEY);
+    } catch {
+        // ignore
+    }
+}
+
+/** The model whose last load died with the tab, if any. Reading it clears it, so Try again gets a clean run. */
+function takeDeadAttempt(): BrowserModelKey | null {
+    try {
+        const value = localStorage.getItem(ATTEMPT_KEY);
+        localStorage.removeItem(ATTEMPT_KEY);
+        return isModelKey(value) ? value : null;
+    } catch {
+        return null;
+    }
+}
+
+export function crashMessage(isMobile: boolean, label: string): string {
+    return isMobile
+        ? `The page closed itself while ${label} was loading. Phones do this when a browser tab runs out of memory. Close other tabs, then try again.`
+        : `The page closed itself while ${label} was loading, usually because the browser ran out of memory. Close other tabs, then try again.`;
+}
+
 function save(key: BrowserModelKey) {
     try {
         localStorage.setItem(STORAGE_KEY, key);
@@ -109,6 +151,7 @@ export function useEngine(getChats: () => ChatTurn[] = () => []) {
         setPhase('loading');
         // Ask the browser not to evict the model files under storage pressure.
         navigator.storage?.persist?.().catch(() => undefined);
+        markAttempt(chosen.key);
         loadModel(worker, { id: chosen.model.id, dtype: chosen.dtype });
     }, [device, suggested]);
 
@@ -155,6 +198,7 @@ export function useEngine(getChats: () => ChatTurn[] = () => []) {
                     setLog((l) => appendLog(l, msg.entry));
                     break;
                 case 'ready':
+                    clearAttempt();
                     setPhase('ready');
                     setDownload(null);
                     if (pickRef.current) save(pickRef.current.key);
@@ -162,6 +206,7 @@ export function useEngine(getChats: () => ChatTurn[] = () => []) {
                 case 'error':
                     // Errors during a reply are shown in the chat by useChat.
                     if (!('id' in msg) || !msg.id) {
+                        clearAttempt();
                         setPhase('error');
                         setError(msg.data);
                         setErrorKind(msg.kind ?? null);
@@ -212,6 +257,17 @@ export function useEngine(getChats: () => ChatTurn[] = () => []) {
             }
             const auto = pickBrowserModel(detected);
             setSuggested(auto);
+            const dead = takeDeadAttempt();
+            if (dead) {
+                // Don't load again on our own: that would just crash the tab again.
+                const chosen = pickByKey(dead, detected.hasShaderF16);
+                pickRef.current = chosen;
+                setPick(chosen);
+                setError(crashMessage(detected.isMobile, chosen.model.label));
+                setErrorKind('memory');
+                setPhase('error');
+                return;
+            }
             const saved = readSaved();
             if (saved) {
                 setIsReturning(true);
@@ -220,6 +276,7 @@ export function useEngine(getChats: () => ChatTurn[] = () => []) {
                 setPick(chosen);
                 setDownload({ loadedBytes: 0, totalBytes: chosen.model.downloadGB * 1e9, percent: 0, eta: null, stage: 'Loading from this device...' });
                 setPhase('loading');
+                markAttempt(chosen.key);
                 loadModel(worker, { id: chosen.model.id, dtype: chosen.dtype });
             } else {
                 setPhase('welcome');
