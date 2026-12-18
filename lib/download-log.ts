@@ -81,6 +81,8 @@ export function diagnose(log: LogEntry[]): string | null {
     if (midway > 0 || stalls > 0) {
         return `The connection dropped ${drops.length} time${drops.length === 1 ? '' : 's'} midway${resumed ? ` and resumed ${resumed}` : ''}. That pattern points to the network path, like a VPN, proxy or patchy Wi-Fi, not to this device.`;
     }
+    const fromChecks = diagnoseChecks(log);
+    if (fromChecks) return fromChecks;
     const probe = log.find((e) => e.event === 'probe');
     if (probe?.reachable === true) {
         return 'huggingface.co answers, but every file request fails. That usually means a VPN, proxy or company firewall is answering in its place. Try with the VPN off.';
@@ -89,6 +91,35 @@ export function diagnose(log: LogEntry[]): string | null {
         return 'huggingface.co cannot be reached from this browser at all. A VPN, firewall or content blocker is stopping it. Try with the VPN off, or another network.';
     }
     return 'Requests to the model server failed before any data arrived. A VPN, firewall or content blocker may be blocking huggingface.co.';
+}
+
+/**
+ * Reads the small checks the worker runs after a failure (see runChecks in
+ * public/worker.js) and names which kind of request is blocked.
+ */
+export function diagnoseChecks(log: LogEntry[]): string | null {
+    const checks = new Map<string, LogEntry>();
+    for (const e of log) if (e.event === 'check' && typeof e.check === 'string') checks.set(e.check, e);
+    if (checks.size === 0) return null;
+    const ok = (name: string) => checks.get(name)?.ok === true;
+    const failed = (name: string) => checks.get(name)?.ok === false;
+    if (ok('hf-file')) return 'The model files can be reached now, so the failure may have been temporary. Try again.';
+    if (/denied/.test(String(checks.get('lna')?.message ?? ''))) {
+        return "Chrome's Local network access is set to Block for this site, and your network routes huggingface.co through a local address. In Site settings, set Local network access to Allow, then reload.";
+    }
+    if (failed('cdn') && failed('hf-api')) {
+        return 'Every background request to other websites fails, even though this page loads. A browser extension (ad or privacy blocker) or a strict security setting usually does this. Try an Incognito window.';
+    }
+    if (ok('cdn') && failed('hf-api')) {
+        return 'Background requests to huggingface.co are blocked, while other sites work. A content blocker or a firewall rule for huggingface.co usually does this.';
+    }
+    if (ok('hf-api') && ok('hf-first-hop')) {
+        return "huggingface.co answers, but its file download hop fails. A company security proxy that inspects downloads usually does this. Try another network.";
+    }
+    if (ok('hf-api')) {
+        return "huggingface.co's API works, but its file downloads are blocked. A company firewall or security proxy that filters downloads usually does this. Try another network.";
+    }
+    return null;
 }
 
 /** The text that "Copy logs" puts on the clipboard. */
