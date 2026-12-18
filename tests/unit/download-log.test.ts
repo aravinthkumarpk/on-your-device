@@ -42,3 +42,33 @@ describe('download log', () => {
         expect(report.split('\n').slice(0, 3)).toEqual(['OnYourDevice download log', 'model: Qwen3.5 2B', 'Likely cause: The browser ran out of disk space for the model.']);
     });
 });
+
+describe('diagnoseChecks', () => {
+    const fail = { t: 0, level: 'warn' as const, event: 'request-failed', file: 'preprocessor_config.json', kind: 'network' as const, attempt: 1, message: 'Failed to fetch' };
+    const check = (name: string, ok: boolean, message = ok ? 'HTTP 200' : 'TypeError: Failed to fetch') =>
+        ({ t: 0, level: 'info' as const, event: 'check', check: name, ok, message });
+
+    it('blames an extension or setting when every cross-origin request fails', () => {
+        const log = [fail, check('same-origin', true), check('cdn', false), check('hf-api', false), check('hf-file', false), check('hf-no-cors', true, 'opaque')];
+        expect(diagnose(log)).toMatch(/extension/);
+    });
+
+    it('blames a block on huggingface.co when other sites work', () => {
+        const log = [fail, check('cdn', true), check('hf-api', false), check('hf-file', false)];
+        expect(diagnose(log)).toMatch(/requests to huggingface\.co are blocked/);
+    });
+
+    it('blames a download-filtering proxy when the API works but files fail', () => {
+        const log = [fail, check('cdn', true), check('hf-api', true), check('hf-first-hop', false), check('hf-file', false)];
+        expect(diagnose(log)).toMatch(/file downloads are blocked/);
+    });
+
+    it('points at the Local network access switch when Chrome denies it', () => {
+        const log = [fail, check('hf-file', false), check('lna', false, 'Local network access permission: denied')];
+        expect(diagnose(log)).toMatch(/Local network access to Allow/);
+    });
+
+    it('says it may have been temporary when the file check works', () => {
+        expect(diagnose([fail, check('hf-file', true)])).toMatch(/temporary/);
+    });
+});

@@ -168,19 +168,65 @@ async function storageNote() {
   }
 }
 
-// When requests fail before any data, tell "can't reach the server at all"
-// apart from "reached something that answered, but not with the file".
-// A no-cors request succeeds whenever anything answers, even a block page.
-async function probeHost() {
-  const host = "https://huggingface.co";
+// When requests fail before any data, run a few small checks so the log says
+// *which* kind of request fails. Each check is one tiny request, and the
+// results stay on this device like the rest of the log.
+//   same-origin  this site itself (baseline)
+//   cdn          another cross-origin CDN (jsDelivr), with CORS
+//   hf-api       huggingface.co JSON API, with CORS
+//   hf-first-hop huggingface.co file URL, first hop only (redirect: manual)
+//   hf-file      huggingface.co file URL, following redirects, with CORS
+//   hf-no-cors   huggingface.co with no-cors: succeeds whenever anything answers
+//   lna          Chrome's Local network access permission for this site
+async function check(name, url, init = {}) {
+  const started = performance.now();
   try {
-    await fetch(`${host}/favicon.ico`, { mode: "no-cors", cache: "no-store" });
-    log({ level: "warn", event: "probe", host: "huggingface.co", reachable: true,
-      message: "Something answers at huggingface.co, but file requests fail. A VPN, proxy or company firewall may be answering in its place." });
+    const res = await fetch(url, { cache: "no-store", ...init });
+    const ms = Math.round(performance.now() - started);
+    return { name, ok: true, result: res.type === "opaque" || res.type === "opaqueredirect" ? res.type : `HTTP ${res.status}`, ms, finalHost: res.url ? hostOf(res.url) : "" };
   } catch (error) {
-    log({ level: "warn", event: "probe", host: "huggingface.co", reachable: false,
-      message: "huggingface.co can't be reached at all from this browser. A VPN, firewall or content blocker is stopping it." });
+    const ms = Math.round(performance.now() - started);
+    return { name, ok: false, result: `${error?.name ?? "Error"}: ${error?.message ?? error}`, ms };
   }
+}
+
+function hostOf(url) {
+  try {
+    return new URL(url).host;
+  } catch {
+    return "";
+  }
+}
+
+async function permission(name) {
+  try {
+    return (await navigator.permissions.query({ name })).state;
+  } catch {
+    return "unsupported";
+  }
+}
+
+async function runChecks(modelId) {
+  const file = `https://huggingface.co/${modelId}/resolve/main/config.json`;
+  const results = await Promise.all([
+    check("same-origin", "/manifest.json"),
+    check("cdn", "https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.2/package.json"),
+    check("hf-api", `https://huggingface.co/api/models/${modelId}`),
+    check("hf-first-hop", file, { redirect: "manual" }),
+    check("hf-file", file),
+    check("hf-no-cors", "https://huggingface.co/favicon.ico", { mode: "no-cors" }),
+  ]);
+  for (const r of results) {
+    log({ level: r.ok ? "info" : "warn", event: "check", check: r.name, ok: r.ok, ms: r.ms, message: r.result, ...(r.finalHost ? { finalHost: r.finalHost } : {}) });
+  }
+  const lna = await permission("local-network-access");
+  log({ level: "info", event: "check", check: "lna", ok: lna !== "denied", message: `Local network access permission: ${lna}` });
+  // Keep the old summary entry so earlier diagnosis still works.
+  const noCors = results.find((r) => r.name === "hf-no-cors");
+  log({ level: "warn", event: "probe", host: "huggingface.co", reachable: !!noCors?.ok,
+    message: noCors?.ok
+      ? "Something answers at huggingface.co, but file requests fail."
+      : "huggingface.co can't be reached at all from this browser." });
 }
 
 // Whole-load retries on top of the per-file ones. Finished files are in the
@@ -200,7 +246,7 @@ async function load(modelConfig) {
         break;
       } catch (error) {
         const kind = classify(error);
-        if (attempt === 1 && kind === "network") await probeHost();
+        if (attempt === 1 && kind === "network") await runChecks(modelConfig.id);
         const retry = attempt < LOAD_TRIES && (kind === "network" || kind === "stall" || kind === "http");
         log({ level: retry ? "warn" : "error", event: "load-failed", kind, attempt, message: String(error?.message ?? error) });
         if (!retry) throw error;
