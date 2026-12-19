@@ -9,6 +9,7 @@ import {
   env,
 } from "https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.2";
 import { createResumableFetch, classify } from "./resumable-fetch.js";
+import { prefetchToCache, LOW_MEMORY_SESSION_OPTIONS, useJspiBuild } from "./model-files.js";
 
 // Download log. Entries go to the page only, which keeps them on this device
 // and shows them under "Details" with a Copy button.
@@ -18,6 +19,9 @@ function log(entry) {
 
 // Model files come through a fetch that retries and resumes midway.
 env.fetch = createResumableFetch(fetch, log);
+
+// Smaller ONNX Runtime build where the browser supports it (see model-files.js).
+const ortBuild = useJspiBuild(env.backends?.onnx);
 
 self.addEventListener("online", () => log({ level: "info", event: "online", message: "Network came back." }));
 self.addEventListener("offline", () => log({ level: "warn", event: "offline", message: "The browser says it went offline." }));
@@ -35,6 +39,20 @@ async function loadModel({ id, dtype }) {
     await model.dispose?.();
     model = null;
   }
+  // Stream the big files into the cache first, so the download never holds
+  // two copies of a file in memory (see model-files.js).
+  if (env.useBrowserCache && typeof caches !== "undefined") {
+    const cache = await caches.open(env.cacheKey);
+    await prefetchToCache({
+      id,
+      dtype,
+      cache,
+      fetchFn: env.fetch,
+      remoteHost: env.remoteHost,
+      onProgress: ({ file, loaded, total }) => handleProgress({ status: "progress", file, loaded, total }),
+    });
+  }
+  log({ level: "info", event: "files-ready", message: `Model files are on this device. ONNX Runtime build: ${ortBuild}.` });
   processor = await AutoProcessor.from_pretrained(id, { progress_callback: handleProgress });
   // Text only. The ForCausalLM class skips the vision encoder, which we never
   // use. Loading it cost an extra 62 to 205 MB download and, on the q4 path,
@@ -46,6 +64,7 @@ async function loadModel({ id, dtype }) {
       decoder_model_merged: dtype,
     },
     device: "webgpu",
+    session_options: LOW_MEMORY_SESSION_OPTIONS,
     progress_callback: handleProgress,
   });
   loadedKey = key;

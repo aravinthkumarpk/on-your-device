@@ -89,6 +89,29 @@ function takeDeadAttempt(): BrowserModelKey | null {
     }
 }
 
+/**
+ * The log of the load in progress, kept in localStorage so it survives the
+ * tab being killed. After a crash it shows how far the load got.
+ */
+const LOG_KEY = 'oyd:lastlog';
+
+function keepLog(entries: LogEntry[]) {
+    try {
+        localStorage.setItem(LOG_KEY, JSON.stringify(entries.slice(-60)));
+    } catch {
+        // ignore: storage full or blocked
+    }
+}
+
+function readKeptLog(): LogEntry[] {
+    try {
+        const parsed = JSON.parse(localStorage.getItem(LOG_KEY) ?? '[]');
+        return Array.isArray(parsed) ? parsed : [];
+    } catch {
+        return [];
+    }
+}
+
 export function crashMessage(isMobile: boolean, label: string): string {
     return isMobile
         ? `The page closed itself while ${label} was loading. Phones do this when a browser tab runs out of memory. Close other tabs, then try again.`
@@ -152,6 +175,7 @@ export function useEngine(getChats: () => ChatTurn[] = () => []) {
         // Ask the browser not to evict the model files under storage pressure.
         navigator.storage?.persist?.().catch(() => undefined);
         markAttempt(chosen.key);
+        keepLog([]);
         loadModel(worker, { id: chosen.model.id, dtype: chosen.dtype });
     }, [device, suggested]);
 
@@ -195,7 +219,11 @@ export function useEngine(getChats: () => ChatTurn[] = () => []) {
                     break;
                 }
                 case 'log':
-                    setLog((l) => appendLog(l, msg.entry));
+                    setLog((l) => {
+                        const next = appendLog(l, msg.entry);
+                        keepLog(next);
+                        return next;
+                    });
                     break;
                 case 'ready':
                     clearAttempt();
@@ -264,6 +292,10 @@ export function useEngine(getChats: () => ChatTurn[] = () => []) {
                 pickRef.current = chosen;
                 setPick(chosen);
                 setError(crashMessage(detected.isMobile, chosen.model.label));
+                setLog([
+                    ...readKeptLog(),
+                    { t: Date.now(), level: 'error', event: 'tab-closed', kind: 'memory', message: 'The browser closed the tab during the load above.' },
+                ]);
                 setErrorKind('memory');
                 setPhase('error');
                 return;
@@ -277,6 +309,7 @@ export function useEngine(getChats: () => ChatTurn[] = () => []) {
                 setDownload({ loadedBytes: 0, totalBytes: chosen.model.downloadGB * 1e9, percent: 0, eta: null, stage: 'Loading from this device...' });
                 setPhase('loading');
                 markAttempt(chosen.key);
+                keepLog([]);
                 loadModel(worker, { id: chosen.model.id, dtype: chosen.dtype });
             } else {
                 setPhase('welcome');
