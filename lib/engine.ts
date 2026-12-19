@@ -5,11 +5,14 @@ import type { LogEntry, LogKind } from '@root/lib/download-log';
 /**
  * Picks the worker script for the chat engine.
  * `?engine=fake` swaps in a no-network fake engine used by the tests.
+ * `?engine=webllm` runs the same models through WebLLM (MLC) instead of transformers.js.
  */
 export function workerUrlFor(search: string): string {
     const engine = new URLSearchParams(search).get('engine');
-    // The fake engine reads test switches (like ?fail=load) from its own URL.
-    return engine === 'fake' ? `/fake-worker.js${search}` : '/worker.js';
+    // These workers read their own switches (like ?fail=load) from their URL.
+    if (engine === 'fake') return `/fake-worker.js${search}`;
+    if (engine === 'webllm') return `/webllm-worker.js${search}`;
+    return '/worker.js';
 }
 
 /** Plain chat turn sent to the worker. */
