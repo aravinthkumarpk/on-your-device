@@ -42,3 +42,13 @@ describe('download log', () => {
         expect(report.split('\n').slice(0, 3)).toEqual(['OnYourDevice download log', 'model: Qwen3.5 2B', 'Likely cause: The browser ran out of disk space for the model.']);
     });
 });
+
+describe('after a tab crash', () => {
+    it('says the tab ran out of memory and names the last step', () => {
+        const log: LogEntry[] = [
+            { t: 1, level: 'info', event: 'files-ready', message: 'Model files are on this device.' },
+            { t: 2, level: 'error', event: 'tab-closed', kind: 'memory', message: 'closed' },
+        ];
+        expect(diagnose(log)).toBe('The browser closed the tab while loading, which means it ran out of memory (last step: files-ready).');
+    });
+});

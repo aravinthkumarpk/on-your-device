@@ -69,6 +69,11 @@ export function formatEntry(e: LogEntry): string {
  * a flaky connection or VPN. A refusal before any bytes looks like a block.
  */
 export function diagnose(log: LogEntry[]): string | null {
+    const closed = log.find((e) => e.event === 'tab-closed');
+    if (closed) {
+        const before = [...log].reverse().find((e) => e.t < closed.t && e.event !== 'tab-closed');
+        return `The browser closed the tab while loading, which means it ran out of memory${before ? ` (last step: ${before.event}${before.file ? ` ${before.file}` : ''})` : ''}.`;
+    }
     const drops = log.filter((e) => e.event === 'dropped' || e.event === 'request-failed');
     if (drops.length === 0) return null;
     const kinds = new Set(drops.map((e) => e.kind));
