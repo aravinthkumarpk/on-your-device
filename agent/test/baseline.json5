@@ -1,0 +1,16 @@
+// Stock OpenClaw with only a local model provider set. Used to measure the
+// "before" prompt size against our profile.
+{
+  agents: { defaults: { model: { primary: "local/mock" } } },
+  models: {
+    mode: "merge",
+    providers: {
+      local: {
+        baseUrl: "http://127.0.0.1:18555/v1",
+        apiKey: "local-no-key",
+        api: "openai-completions",
+        models: [{ id: "mock", name: "Mock", contextWindow: 32768, maxTokens: 2048, compat: { supportsTools: true, toolSchemaProfile: "llamacpp" } }],
+      },
+    },
+  },
+}

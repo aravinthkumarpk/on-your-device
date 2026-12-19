@@ -1,0 +1,5 @@
+#!/bin/bash
+# Stand-in for macOS pmset in tests. Reads "ac 95" or "battery 70" from $OOD_HOME/fake-power.
+read -r power pct < "${OOD_HOME}/fake-power" 2>/dev/null || { power=ac; pct=95; }
+if [ "$power" = ac ]; then echo "Now drawing from 'AC Power'"; else echo "Now drawing from 'Battery Power'"; fi
+echo " -InternalBattery-0 (id=1)	${pct}%; charged; 0:00 remaining present: true"

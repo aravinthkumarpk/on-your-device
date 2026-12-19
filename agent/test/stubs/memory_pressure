@@ -1,0 +1,2 @@
+#!/bin/bash
+echo "System-wide memory free percentage: ${FAKE_FREE:-40}%"
